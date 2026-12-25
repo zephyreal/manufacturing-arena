@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.br binary
+*.wasm binary
+*.zip binary
+*.jpg binary
+web/py-0.29.4/** -text

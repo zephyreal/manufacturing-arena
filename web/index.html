@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>四个项目一张榜</title>
+<meta name="description" content="智能制造课程设计：五子棋机器人、无人车、PLC 分拣、机械臂四个项目，先填空，再写 Python 函数，运行就能看到机器怎么动，拿分上同一张榜。">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="mast"><a class="brand" href="#board"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>智学工坊</a><span class="course">智能制造课程设计</span>
+<nav class="tabs" aria-label="项目"><a href="#board">总榜</a><a href="#gomoku">五子棋</a><a href="#car">无人车</a><a href="#plc">PLC 分拣</a><a href="#arm">机械臂</a><a href="#teacher" id="tab-teacher" hidden>老师</a></nav>
+<div class="who" id="who"></div></header>
+<p class="offline" id="offline" role="alert" hidden></p>
+<main>
+<section class="view" id="v-board"><div class="head"><div><h1>四个项目，一张榜</h1><p>先填 3 个空，点运行，看机器怎么动。想拿高分，就自己写一个 Python 函数。</p></div><p class="where" id="board-where"></p></div>
+<div class="home"><div class="doors" id="doors"></div>
+<div><section class="card ladder"><header class="top"><h2>四项总榜</h2><span>参考程序 400 分</span></header><div class="scroll"><table><thead><tr><th>名次</th><th>参赛者</th><th>五子棋</th><th>无人车</th><th>PLC</th><th>机械臂</th><th>总分</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<div class="note"><p><b class="fn">ƒ</b> 是写函数得的分，没有标的是填空得的分。</p><p>填空最多 60 分，写函数可以到 100 分，比参考程序还好就再往上加。两种都做过，算高的那个。</p><p id="bots-note">陪练 1 到 8 是电脑随机填数跑出来的成绩，不是真人。</p></div></div></div></section>
+<section class="view" id="v-gomoku" hidden></section>
+<section class="view" id="v-car" hidden></section>
+<section class="view" id="v-plc" hidden></section>
+<section class="view" id="v-arm" hidden></section>
+<section class="view" id="v-teacher" hidden></section>
+</main>
+<dialog id="login" aria-labelledby="login-title"></dialog>
+<dialog id="sheet" aria-labelledby="sheet-title"></dialog>
+<script src="engine/data.js"></script>
+<script src="engine/gcode.js"></script>
+<script src="engine/core.js"></script>
+<script src="engine/referee.js"></script>
+<script src="projects.js"></script>
+<script src="account.js"></script>
+<script src="ui.js"></script>
+<script src="code.js"></script>
+<script src="start.js"></script>
+<script defer src="scene/three.js"></script>
+<script defer src="scene/studio.js"></script>
+<script defer src="scene/robot.js"></script>
+<script defer src="scene/scene-gomoku.js"></script>
+<script defer src="scene/scene-car.js"></script>
+<script defer src="scene/scene-plc.js"></script>
+<script defer src="scene/scene-arm.js"></script>
+</body>
+</html>

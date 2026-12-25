@@ -47,9 +47,15 @@ mkdir -p "$NEW"
 tar -C "$SRC" --exclude=.git --exclude=tests --exclude=tools --exclude=__pycache__ --exclude=.pytest_cache --exclude=.venv --exclude=data --exclude='*.gz' -cf - . | tar -C "$NEW" --no-same-owner -xf -
 if [[ ! -e /opt/manufacturing-arena/$VENV/ok ]]; then
   python3 -m venv --clear "/opt/manufacturing-arena/$VENV"
-  fetch(){ "/opt/manufacturing-arena/$VENV/bin/pip" install -q --disable-pip-version-check --timeout 30 --retries 2 "$@" -r "$NEW/requirements.txt"; }
+  PIP=/opt/manufacturing-arena/$VENV/bin/pip; GOT=
+  fetch(){ "$PIP" install --disable-pip-version-check --timeout 30 --retries 1 "$@" -r "$NEW/requirements.txt"; }
   echo '下载运行环境，大约 50 MB，要等一两分钟……'
-  fetch || { echo '默认的下载源不通，换成清华镜像'; fetch -i https://pypi.tuna.tsinghua.edu.cn/simple; } || { echo '再换成阿里云镜像'; fetch -i https://mirrors.aliyun.com/pypi/simple; } || die '运行环境没有下载下来，检查一下网络再试'
+  # 服务器自己设过下载源就先用它，否则先走国内镜像，不通再换下一个
+  if "$PIP" config list 2>/dev/null | grep index-url >/dev/null; then fetch && GOT=1; fi
+  for index in https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.aliyun.com/pypi/simple https://pypi.org/simple; do
+    [[ -n $GOT ]] || { echo "从 $index 下载"; fetch -i "$index" && GOT=1; }
+  done
+  [[ -n $GOT ]] || die '运行环境没有下载下来，检查一下网络再试'
   touch "/opt/manufacturing-arena/$VENV/ok"
 fi
 ln -s "/opt/manufacturing-arena/$VENV" "$NEW/.venv"

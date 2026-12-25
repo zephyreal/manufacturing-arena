@@ -36,7 +36,7 @@ def servers(dump, domain):
         if path in seen or not path.is_file():
             continue
         seen.add(path)
-        raw = path.read_text(encoding='utf-8')
+        raw = path.read_text(encoding='utf-8', errors='surrogateescape')
         # 注释和引号里的大括号不算数
         clean = re.sub(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|#[^\n]*', lambda m: ' ' * len(m[0]), raw)
         for m in re.finditer(r'(?<![\w-])server\s*\{', clean):
@@ -55,7 +55,7 @@ def servers(dump, domain):
 
 def main():
     action, work, domain, base, port = sys.argv[1:]
-    found = servers((Path(work) / 'dump').read_text(encoding='utf-8'), domain)
+    found = servers((Path(work) / 'dump').read_text(encoding='utf-8', errors='surrogateescape'), domain)
     if len(found) != 1:
         print(f'在 nginx 里找到 {len(found)} 个 {domain} 的 HTTPS 站点，应该正好是 1 个。请把 nginx -T 里 listen 和 server_name 的几行发给我看看')
         return 1
@@ -71,7 +71,7 @@ def main():
         body = rest
     fresh = raw[:start] + body + raw[end:]
     if fresh != raw:
-        (Path(work) / 'new').write_text(fresh, encoding='utf-8')
+        (Path(work) / 'new').write_text(fresh, encoding='utf-8', errors='surrogateescape')
     print(path)
     return 0
 

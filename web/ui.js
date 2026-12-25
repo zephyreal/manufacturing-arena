@@ -43,7 +43,7 @@ function paintBoards(){
  $('#rows').innerHTML=all.map(r=>`<tr class="${r.me?'me':r.ref?'ref':''}"><td>${r.ref?'':`<i class="n${r.place}">${r.place}</i>`}</td><td>${esc(r.name)}</td>${IDS.map(k=>r.scores[k]?`<td>${r.scores[k][1]==='code'&&!r.ref?'<b class="fn" title="写函数得的分">ƒ</b>':''}${one(r.scores[k][0])}</td>`:'<td>—</td>').join('')}<td>${one(r.total)}</td></tr>`).join('');
  $('#bots-note').hidden=!all.some(r=>r.bot);
  $('#board-where').textContent=!S.board?'':!me?S.me?.role==='teacher'?'老师的成绩不上榜':'随便挑一个项目，跑一次就能上榜':`${me.guest?'登录的话，你会在':'你在'}第 ${me.place} 名，${one(me.total)} 分${above?`，再多 ${one(above.total-me.total+.1)} 分就超过 ${above.name}`:''}`;
- for(const id of IDS){const list=placed(ranks(id)),at=list.findIndex(r=>r.me),m=list[at],b=mine(id);
+ for(const id of IDS){paintTask(id);const list=placed(ranks(id)),at=list.findIndex(r=>r.me),m=list[at],b=mine(id);
   $('#door-'+id).textContent=b?`最好 ${one(b[0])} 分`:'去试试';
   const from=at<0?Math.max(0,list.length-5):clamp(at-2,0,Math.max(0,list.length-5));
   $(`#${id}-near`).innerHTML=list.slice(from,from+5).map(r=>`<li class="${r.me?'me':r.ref?'ref':''}"><span>${r.place||''}</span><b>${esc(r.n)}</b><span>${r.fn&&!r.ref?'<b class="fn">ƒ</b>':''}${one(r.v)}</span></li>`).join('');
@@ -141,8 +141,9 @@ async function stage(id){
  catch(err){console.warn('三维画面不可用',err);ui.stage=false;const w=$('.wait',host);if(w)w.textContent='这台设备打不开三维画面，运行和计分不受影响。'}}
 
 // ---- 填空 / 写函数 切换 ----
+function paintTask(id){const p=PROJECTS[id];$(`#${id}-task`).textContent=my.mode[id]==='code'?p.fn.task(S.k?.[id]||1):p.task}
 function mode(id,m,focus=false){
- if(my.mode[id]!==m&&!UI[id].busy)begin(id,false);my.mode[id]=m;save();const code=m==='code',p=PROJECTS[id];$(`#${id}-work`).dataset.mode=m;$(`#${id}-task`).textContent=code?p.fn.task:p.task;$(`#${id}-kit`).hidden=!code;
+ if(my.mode[id]!==m&&!UI[id].busy)begin(id,false);my.mode[id]=m;save();const code=m==='code';$(`#${id}-work`).dataset.mode=m;paintTask(id);$(`#${id}-kit`).hidden=!code;
  for(const k of ['fill','code']){const t=$(`#${id}-tab-${k}`);t.setAttribute('aria-selected',String(k===m));t.tabIndex=k===m?0:-1;$(`#${id}-pane-${k}`).hidden=k!==m;if(focus&&k===m)t.focus()}
  $(`#${id}-cases`).hidden=!code||!$(`#${id}-cases`).childElementCount;
  if(code)Code.open(id);else if(id==='arm'&&UI[id].stage&&!UI[id].busy){UI[id].stage.layout(FILL_SHEET);UI[id].stage.set({});redraw(UI[id].stage);set('arm','n','0 / 5')}

@@ -1,43 +1,7 @@
 import csv, io, threading, time
-import pytest
 from fastapi.testclient import TestClient
+from conftest import H
 from samples import ARM, CAR, GOOD, PLC
-
-H = {'X-App-Request': '1'}
-
-
-@pytest.fixture(scope='module')
-def site(judge_service):
-    import app, store
-    store.migrate()
-    with store.db(write=True) as c:
-        c.execute("INSERT INTO users(no,name,password,role,created) VALUES('teacher','王老师',?,'teacher','2026-01-01T00:00:00.000')", (store.hash_password('teacher-pass-1'),))
-    with TestClient(app.app) as c:
-        yield Site(app, c)
-
-
-class Site:
-    def __init__(self, app, main):
-        self.app, self.main, self.n = app, main, 0
-
-    def open(self):
-        return TestClient(self.app.app, headers=H)
-
-    def teacher(self):
-        c = self.open()
-        assert c.post('/api/login', json={'no': 'teacher', 'password': 'teacher-pass-1'}).status_code == 200
-        return c
-
-    def student(self, name='张三丰', no=None):
-        t = self.teacher()
-        code = t.get('/api/teacher/overview').json()['settings']['class_code'] or t.post('/api/teacher/class-code', json={}).json()['code']
-        self.n += 1
-        c = self.open()
-        c.no = no or f'2026{self.n:04d}'
-        r = c.post('/api/register', json={'no': c.no, 'name': name, 'password': 'student-pass', 'code': ' ' + code.lower() + ' '})
-        assert r.status_code == 200, r.text
-        return c
-
 
 def wait(c, sub_id, seconds=90):
     end = time.time() + seconds
@@ -78,7 +42,7 @@ def test_cross_site_requests_are_refused(site):
 
 def test_register_rules(site):
     c, t = site.open(), site.teacher()
-    body = {'no': '20269001', 'name': '李四', 'password': 'student-pass', 'code': 'ABCDEF'}
+    body = {'no': '20269001', 'name': '李四', 'phone': '139 0000 9001', 'password': 'student-pass', 'code': 'ABCDEF'}
     t.post('/api/teacher/class-code', json={'on': False})
     assert '还没有开放' in c.post('/api/register', json=body).json()['detail']
     code = t.post('/api/teacher/class-code', json={}).json()['code']
@@ -89,8 +53,9 @@ def test_register_rules(site):
     assert '姓名' in c.post('/api/register', json={**body, 'code': code, 'name': ' \u202e '}).json()['detail']
     r = c.post('/api/register', json={**body, 'code': code})
     assert r.status_code == 200 and 'httponly' in r.headers['set-cookie'].lower() and 'samesite=strict' in r.headers['set-cookie'].lower()
-    assert c.get('/api/state').json()['me'] == {'no': '20269001', 'name': '李四', 'role': 'student'}
-    assert '已经注册' in site.open().post('/api/register', json={**body, 'code': code}).json()['detail']
+    assert c.get('/api/state').json()['me'] == {'no': '20269001', 'name': '李四', 'role': 'student', 'phone': '139****9001'}
+    assert '这个学号已经注册' in site.open().post('/api/register', json={**body, 'phone': '13900009002', 'code': code}).json()['detail']
+    assert '这个手机号已经注册' in site.open().post('/api/register', json={**body, 'no': '20269002', 'phone': '+86 139-0000-9001', 'code': code}).json()['detail']
     # 改密码：旧的登录全部失效，自己这边继续能用
     other = site.open()
     assert other.post('/api/login', json={'no': '20269001', 'password': 'student-pass'}).status_code == 200

@@ -18,6 +18,7 @@ import socket
 import sqlite3
 import threading
 import time
+import unicodedata
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -221,12 +222,12 @@ async def bad_request(_, e):
 hashing = threading.Semaphore(2)                       # 每次校验密码要用 16 MB 内存，全班同时登录时排个队
 
 
-def throttle(bucket, limit, window=600, count=True):
+def throttle(bucket, limit, window=600, count=True, say='操作太频繁了，过几分钟再试。'):
     with db(write=True) as c:
         t = time.time()
         c.execute('DELETE FROM throttle WHERE stamp<?', (t - 86400,))
         if c.execute('SELECT COUNT(*) FROM throttle WHERE bucket=? AND stamp>?', (bucket, t - window)).fetchone()[0] >= limit:
-            raise HTTPException(429, '操作太频繁了，过几分钟再试。')
+            raise HTTPException(429, say)
         if count:
             c.execute('INSERT INTO throttle VALUES(?,?)', (bucket, t))
 
@@ -241,7 +242,7 @@ def visitor(request: Request):
     if not token:
         return None
     with db() as c:
-        r = c.execute('SELECT u.id, u.no, u.name, u.role FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>? AND u.disabled=0',
+        r = c.execute('SELECT u.id, u.no, u.name, u.role, u.phone FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>? AND u.disabled=0',
                       (hashlib.sha256(token.encode()).hexdigest(), time.time())).fetchone()
     return dict(r) if r else None
 
@@ -275,6 +276,7 @@ class Login(BaseModel):
 
 class Register(Login):
     name: str = Field(min_length=1, max_length=20)
+    phone: str = Field(max_length=30)
     code: str = Field(max_length=40)
 
 
@@ -297,6 +299,14 @@ def tidy_no(no):
     return no
 
 
+def tidy_phone(phone):
+    p = re.sub(r'[\s()\-]', '', unicodedata.normalize('NFKC', phone))
+    p = re.sub(r'^(?:\+?86|0086)(?=1\d{10}$)', '', p)
+    if not re.fullmatch(r'1[3-9]\d{9}|\+[1-9]\d{6,14}', p):
+        raise HTTPException(400, '手机号不对，应该是 11 位数字。')
+    return p
+
+
 def strong(password):
     if len(password) < 8:
         raise HTTPException(400, '密码至少 8 位。')
@@ -306,7 +316,7 @@ def strong(password):
 @app.post('/api/register')
 def register(x: Register, request: Request):
     throttle('register:' + ip(request), 200, 3600)      # 整个教室共用一个外网地址，放宽一些
-    no, name = tidy_no(x.no), tidy_name(x.name)
+    no, name, phone = tidy_no(x.no), tidy_name(x.name), tidy_phone(x.phone)
     strong(x.password)
     with db() as c:
         want = store.settings(c)['class_code']
@@ -319,9 +329,10 @@ def register(x: Register, request: Request):
         stored = store.hash_password(x.password)
     try:
         with db(write=True) as c:
-            user_id = c.execute('INSERT INTO users(no,name,password,created) VALUES(?,?,?,?)', (no, name, stored, now())).lastrowid
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, '这个学号已经注册过了，直接登录就行。忘了密码请找老师重置。') from None
+            user_id = c.execute('INSERT INTO users(no,name,password,created,phone) VALUES(?,?,?,?,?)', (no, name, stored, now(), phone)).lastrowid
+    except sqlite3.IntegrityError as e:
+        what = '手机号' if 'phone' in str(e) else '学号'
+        raise HTTPException(409, f'这个{what}已经注册过了，直接用学号登录就行。忘了密码，点登录窗口里的“忘了密码”。') from None
     return sign_in(request, user_id)
 
 
@@ -370,9 +381,67 @@ def change_password(x: NewPassword, request: Request, u=Depends(member)):
     return sign_in(request, u['id'])
 
 
+class Phone(BaseModel):
+    phone: str = Field(max_length=30)
+    password: str = Field(max_length=128)
+
+
+@app.post('/api/phone')
+def change_phone(x: Phone, u=Depends(member)):
+    """换手机号要输密码：手机号能用来找回密码，不能让别人在没退出的电脑上随手改掉。"""
+    throttle(f'password:{u["id"]}', 10)
+    phone = tidy_phone(x.phone)
+    with db() as c:
+        stored = c.execute('SELECT password FROM users WHERE id=?', (u['id'],)).fetchone()['password']
+    with hashing:
+        if not store.check_password(x.password, stored):
+            raise HTTPException(403, '密码不对。')
+    try:
+        with db(write=True) as c:
+            c.execute('UPDATE users SET phone=? WHERE id=?', (phone, u['id']))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, '这个手机号已经有别的账号在用了。') from None
+    return {'ok': True}
+
+
+class Recover(BaseModel):
+    no: str = Field(min_length=1, max_length=30)
+    phone: str = Field(max_length=30)
+    password: str = Field(max_length=128)
+
+
+@app.post('/api/recover')
+def recover(x: Recover, request: Request):
+    """忘了密码：学号和手机号都对，就换成新密码，顺便登录。老师账号不能这样找回，要在服务器上重设。"""
+    no, phone = x.no.strip(), tidy_phone(x.phone)
+    strong(x.password)
+    # 先记一次再核对，同时试很多个也绕不过次数。改成功了会清掉
+    for bucket, limit in ((f'recover:{no}', 5), ('recover-ip:' + ip(request), 200)):
+        throttle(bucket, limit, 3600, say='试的次数太多了，过一小时再来，或者请老师重置密码。')
+    with db() as c:
+        u = c.execute("SELECT id, no, disabled FROM users WHERE no=? AND phone=? AND role='student'", (no, phone)).fetchone()
+    if not u:
+        raise HTTPException(400, '学号和手机号对不上，检查一下有没有填错。')
+    if u['disabled']:
+        raise HTTPException(403, '这个账号停用了，请找老师。')
+    with hashing:
+        fresh = store.hash_password(x.password)
+    with db(write=True) as c:
+        c.execute('UPDATE users SET password=? WHERE id=?', (fresh, u['id']))
+        c.execute('DELETE FROM sessions WHERE user_id=?', (u['id'],))
+        store.unlock(c, u['no'])
+        note(c, u, 'recovered', u['no'])
+    return sign_in(request, u['id'])
+
+
 # ---------- 页面要的数据 ----------
 def masked(name):
     return name[0] + '＊' * min(len(name) - 1, 2) if len(name) > 1 else name
+
+
+def half_hidden(phone):
+    """138****0001：自己认得出来，旁边的人看不全。"""
+    return phone and f'{phone[:-8]}****{phone[-4:]}'
 
 
 def board(c, u, conf):
@@ -409,7 +478,7 @@ def used_today(c, user_id, module):
 def state(u=Depends(visitor)):
     with db() as c:
         conf = store.settings(c)
-        out = {'me': u and {k: u[k] for k in ('no', 'name', 'role')}, 'open': conf['open'] == '1', 'daily': int(conf['daily']),
+        out = {'me': u and {**{k: u[k] for k in ('no', 'name', 'role')}, 'phone': half_hidden(u['phone'])}, 'open': conf['open'] == '1', 'daily': int(conf['daily']),
                'k': {m: float(conf.get('k_' + m) or 1) for m in MODULES}, 'board': board(c, u, conf)}
         if u:
             mine = {m: {} for m in MODULES}
@@ -598,7 +667,7 @@ def overview(u=Depends(teacher)):
         conf = store.settings(c)
         rank = {p['id']: (i + 1, p) for i, p in enumerate(store.ranking(c))}
         students = []
-        for r in c.execute("SELECT u.id, u.no, u.name, u.disabled, u.created, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
+        for r in c.execute("SELECT u.id, u.no, u.name, u.phone, u.disabled, u.created, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
                            "(SELECT COALESCE(SUM(times),0) FROM fills f WHERE f.user_id=u.id) runs FROM users u WHERE u.role='student' ORDER BY u.no"):
             place, p = rank.get(r['id'], (None, None))
             students.append({**dict(r), 'rank': place, 'scores': p['scores'] if p else {}, 'total': p['total'] if p else 0})
@@ -657,7 +726,8 @@ def find_student(c, user_id):
 def student(user_id: int, u=Depends(teacher)):
     with db() as c:
         r = find_student(c, user_id)
-        return {'id': r['id'], 'no': r['no'], 'name': r['name'], 'disabled': bool(r['disabled']), 'created': r['created'],
+        last = c.execute("SELECT created FROM audit WHERE user_id=? AND action='recovered' AND created>=? ORDER BY id DESC LIMIT 1", (user_id, r['created'])).fetchone()
+        return {'id': r['id'], 'no': r['no'], 'name': r['name'], 'phone': r['phone'], 'disabled': bool(r['disabled']), 'created': r['created'], 'recovered': last and last['created'],
                 'fills': [{'module': f['module'], 'values': json.loads(f['vals']), 'score': f['score'], 'times': f['times']} for f in c.execute('SELECT * FROM fills WHERE user_id=?', (user_id,))],
                 'subs': [sub_view(s) for s in c.execute('SELECT * FROM subs WHERE user_id=? ORDER BY id DESC LIMIT 60', (user_id,))]}
 
@@ -665,22 +735,24 @@ def student(user_id: int, u=Depends(teacher)):
 class StudentEdit(BaseModel):
     no: str = Field(max_length=30)
     name: str = Field(max_length=20)
+    phone: str | None = Field(None, max_length=30)     # 不传就不改，空着就清掉
     disabled: bool = False
 
 
 @app.post('/api/teacher/student/{user_id}')
 def edit_student(user_id: int, x: StudentEdit, u=Depends(teacher)):
     no, name = tidy_no(x.no), tidy_name(x.name)
+    phone = tidy_phone(x.phone) if x.phone else x.phone
     try:
         with db(write=True) as c:
             r = find_student(c, user_id)
-            c.execute('UPDATE users SET no=?, name=?, disabled=? WHERE id=?', (no, name, int(x.disabled), user_id))
+            c.execute('UPDATE users SET no=?, name=?, disabled=?, phone=? WHERE id=?', (no, name, int(x.disabled), r['phone'] if phone is None else phone, user_id))
             if x.disabled:
                 c.execute('DELETE FROM sessions WHERE user_id=?', (user_id,))
                 c.execute("UPDATE subs SET status='crash', error='账号停用了。', finished=? WHERE user_id=? AND status='queued'", (now(), user_id))
             note(c, u, 'student', f"{r['no']} {r['name']} -> {no} {name}{' 停用' if x.disabled else ''}")
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, '这个学号已经有人用了。') from None
+    except sqlite3.IntegrityError as e:
+        raise HTTPException(409, f"这个{'手机号' if 'phone' in str(e) else '学号'}已经有人用了。") from None
     return {'ok': True}
 
 
@@ -746,18 +818,22 @@ def rebuild_best(c, module):
 def scores_csv(u=Depends(teacher)):
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(['名次', '学号', '姓名', *[x for m in MODULES for x in (NAMES[m], NAMES[m] + '方式')], '总分', '运行次数', '提交函数次数', '最近一次提高成绩'])
-    safe = lambda s: "'" + s if s[:1] in '=+-@' else s   # 防止表格软件把姓名当公式
+    w.writerow(['名次', '学号', '姓名', *[x for m in MODULES for x in (NAMES[m], NAMES[m] + '方式')], '总分', '运行次数', '提交函数次数', '最近一次提高成绩', '手机号'])
+
+    def safe(s):
+        if s.isdigit() and len(s) > 11:                 # 位数多的学号，Excel 会显示成 2.02E+11，写成文本就不会
+            return f'="{s}"'
+        return "'" + s if s.startswith(('=', '+', '-', '@')) else s        # 防止表格软件把姓名当公式
     with db() as c:
-        counts = {r['id']: r for r in c.execute("SELECT u.id, u.no, u.name, u.disabled, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
+        counts = {r['id']: r for r in c.execute("SELECT u.id, u.no, u.name, u.disabled, u.phone, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
                                                 "(SELECT COALESCE(SUM(times),0) FROM fills f WHERE f.user_id=u.id) runs FROM users u WHERE u.role='student' ORDER BY u.no")}
         rows = store.ranking(c)
     for i, p in enumerate(rows):
         r = counts.pop(p['id'])
         cells = [x for m in MODULES for x in ((p['scores'][m][0], '函数' if p['scores'][m][1] == 'code' else '填空') if m in p['scores'] else ('', ''))]
-        w.writerow([i + 1, safe(p['no']), safe(p['name']), *cells, p['total'], r['runs'], r['subs'], p['last'][:19].replace('T', ' ')])
+        w.writerow([i + 1, safe(p['no']), safe(p['name']), *cells, p['total'], r['runs'], r['subs'], p['last'][:19].replace('T', ' '), safe(r['phone'])])
     for r in counts.values():
-        w.writerow(['停用' if r['disabled'] else '', safe(r['no']), safe(r['name']), *[''] * 8, 0, r['runs'], r['subs'], ''])
+        w.writerow(['停用' if r['disabled'] else '', safe(r['no']), safe(r['name']), *[''] * 8, 0, r['runs'], r['subs'], '', safe(r['phone'])])
     name = f"scores-{datetime.now():%Y%m%d}.csv"
     return Response('\ufeff' + out.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="{name}"'})
 

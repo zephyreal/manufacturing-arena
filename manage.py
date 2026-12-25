@@ -138,7 +138,7 @@ if __name__ == '__main__':
                                 epilog='\n'.join(f'  {k:12} {f.__doc__}' for k, f in COMMANDS.items()))
     p.add_argument('command', choices=COMMANDS)
     a = p.parse_args()
-    if a.command != 'pack':
+    if a.command not in ('pack', 'backup'):            # 更新前的备份，要留升级之前的样子
         store.migrate()
     try:
         COMMANDS[a.command]()

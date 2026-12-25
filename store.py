@@ -17,7 +17,7 @@ DEFAULTS = {'class_code': '', 'daily': '10', 'open': '1', 'bots': '1', 'guest_na
 SCHEMA = '''
 PRAGMA journal_mode=WAL;
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, no TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'student', disabled INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL);
+  role TEXT NOT NULL DEFAULT 'student', disabled INTEGER NOT NULL DEFAULT 0, created TEXT NOT NULL, phone TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS fills(user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, module TEXT NOT NULL, vals TEXT NOT NULL,
@@ -59,6 +59,11 @@ def migrate():
     c = sqlite3.connect(DB, timeout=20)
     try:
         c.executescript(SCHEMA)
+        c.execute('BEGIN IMMEDIATE')
+        # 第一版的账号没有手机号，补上这一列
+        if 'phone' not in {r[1] for r in c.execute('PRAGMA table_info(users)')}:
+            c.execute("ALTER TABLE users ADD COLUMN phone TEXT NOT NULL DEFAULT ''")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_phone ON users(phone) WHERE phone<>''")
         for k, v in DEFAULTS.items():
             c.execute('INSERT OR IGNORE INTO settings VALUES(?,?)', (k, v))
         c.commit()
@@ -73,8 +78,8 @@ def recover():
 
 
 def unlock(c, no):
-    """重设密码以后，清掉这个账号输错密码的记录。"""
-    c.execute('DELETE FROM throttle WHERE bucket=? OR substr(bucket, 1, ?)=?', (f'login:{no}', len(f'login:{no}@'), f'login:{no}@'))
+    """重设密码以后，清掉这个账号输错的记录。"""
+    c.execute('DELETE FROM throttle WHERE bucket IN (?,?) OR substr(bucket, 1, ?)=?', (f'login:{no}', f'recover:{no}', len(f'login:{no}@'), f'login:{no}@'))
 
 
 def backup(keep=10):

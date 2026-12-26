@@ -35,7 +35,7 @@ def test_phone_stays_private(site):
     for who in (site.open(), other, s):
         assert s.phone not in who.get('/api/state').text                          # 连自己也只看到一半
     assert t.get(f"/api/teacher/student/{find(t, s.no)['id']}").json()['phone'] == s.phone
-    assert s.phone in t.get('/api/teacher/scores.csv').text
+    assert s.no in t.get('/api/teacher/scores.csv').text and s.phone not in t.get('/api/teacher/scores.csv').text      # 成绩表常会发到群里
     assert t.get('/api/state').json()['me']['phone'] == ''
 
 
@@ -128,11 +128,9 @@ def test_teacher_sees_and_edits(site):
     assert '学号已经有人用' in t.post(path, json={**base, 'no': other.no}).json()['detail']
     assert site.open().post('/api/recover', json={'no': s.no, 'phone': '13500005001', 'password': 'brand-new-pass'}).status_code == 200
     assert t.get(path).json()['recovered'][:4].isdigit()
-
-    def row():
-        return next(r for r in csv.reader(io.StringIO(t.get('/api/teacher/scores.csv').text.lstrip('\ufeff'))) if r[2] == '白起')
-    assert row()[1] == '="202612345678"' and row()[-1] == '13500005001'
-    assert t.post(path, json={**base, 'phone': ''}).status_code == 200 and t.get(path).json()['phone'] == '' == row()[-1]
+    row = next(r for r in csv.reader(io.StringIO(t.get('/api/teacher/scores.csv').text.lstrip('\ufeff'))) if r[2] == '白起')
+    assert row[1] == '="202612345678"'                   # 12 位学号，Excel 里不会变成 2.02E+11
+    assert t.post(path, json={**base, 'phone': ''}).status_code == 200 and t.get(path).json()['phone'] == ''
 
 
 def test_old_database_is_upgraded(tmp_path):

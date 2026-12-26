@@ -816,24 +816,25 @@ def rebuild_best(c, module):
 
 @app.get('/api/teacher/scores.csv')
 def scores_csv(u=Depends(teacher)):
+    """表里不放手机号：这张表常会发到班级群，而学号加手机号就能换密码。"""
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(['名次', '学号', '姓名', *[x for m in MODULES for x in (NAMES[m], NAMES[m] + '方式')], '总分', '运行次数', '提交函数次数', '最近一次提高成绩', '手机号'])
+    w.writerow(['名次', '学号', '姓名', *[x for m in MODULES for x in (NAMES[m], NAMES[m] + '方式')], '总分', '运行次数', '提交函数次数', '最近一次提高成绩'])
 
     def safe(s):
         if s.isdigit() and len(s) > 11:                 # 位数多的学号，Excel 会显示成 2.02E+11，写成文本就不会
             return f'="{s}"'
         return "'" + s if s.startswith(('=', '+', '-', '@')) else s        # 防止表格软件把姓名当公式
     with db() as c:
-        counts = {r['id']: r for r in c.execute("SELECT u.id, u.no, u.name, u.disabled, u.phone, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
+        counts = {r['id']: r for r in c.execute("SELECT u.id, u.no, u.name, u.disabled, (SELECT COUNT(*) FROM subs s WHERE s.user_id=u.id) subs, "
                                                 "(SELECT COALESCE(SUM(times),0) FROM fills f WHERE f.user_id=u.id) runs FROM users u WHERE u.role='student' ORDER BY u.no")}
         rows = store.ranking(c)
     for i, p in enumerate(rows):
         r = counts.pop(p['id'])
         cells = [x for m in MODULES for x in ((p['scores'][m][0], '函数' if p['scores'][m][1] == 'code' else '填空') if m in p['scores'] else ('', ''))]
-        w.writerow([i + 1, safe(p['no']), safe(p['name']), *cells, p['total'], r['runs'], r['subs'], p['last'][:19].replace('T', ' '), safe(r['phone'])])
+        w.writerow([i + 1, safe(p['no']), safe(p['name']), *cells, p['total'], r['runs'], r['subs'], p['last'][:19].replace('T', ' ')])
     for r in counts.values():
-        w.writerow(['停用' if r['disabled'] else '', safe(r['no']), safe(r['name']), *[''] * 8, 0, r['runs'], r['subs'], '', safe(r['phone'])])
+        w.writerow(['停用' if r['disabled'] else '', safe(r['no']), safe(r['name']), *[''] * 8, 0, r['runs'], r['subs'], ''])
     name = f"scores-{datetime.now():%Y%m%d}.csv"
     return Response('\ufeff' + out.getvalue(), media_type='text/csv; charset=utf-8', headers={'Content-Disposition': f'attachment; filename="{name}"'})
 
